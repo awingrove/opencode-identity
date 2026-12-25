@@ -1,0 +1,4 @@
+{
+  "_comment": "Copy to <repo>/.opencode/budget-policy.json to override free/contributor model eligibility for that repo. allow_free: true forces free/contributor models eligible even when the repo is private or lacks a recognized OSS license; false forces them blocked even on public OSS repos. Delete the _comment key when copying.",
+  "allow_free": false
+}

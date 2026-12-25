@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Model Budget Router — written once by install.sh. After install this file
+  // is YOURS: model-choice updates happen here and in model-preferences.json,
+  // never via a repo pull.
+  //
+  // Registers the budget-router tool plugin.
+  "plugins": ["__PLUGIN_URL__"],
+  // Per-role model defaults on OpenCode Go (opencode-go/<model-id>).
+  // Verify every ID against go-budget.json after your first fetch:
+  //   jq -r '.models[].id' ~/.config/opencode/go-budget.json
+  "agents": {
+    // Built-in subagent — model override only.
+    "explore": {
+      "model": "opencode-go/glm-5.3-flash"
+    },
+    // Built-in primary agent — model override only.
+    "build": {
+      "model": "opencode-go/deepseek-v4.1-flash"
+    },
+    // Custom escalation agent (no built-in in V2 — defined here).
+    "escalate": {
+      "description": "Escalation agent for the hardest debugging passes. Distill the context before handing off; runs the strongest affordable Go model.",
+      "mode": "all",
+      "model": "opencode-go/glm-5.3"
+    }
+  }
+}

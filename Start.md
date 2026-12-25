@@ -1,17 +1,756 @@
-All four models released this week target agentic coding, but they solve very different bottlenecks: Cascade-3 maximizes single-GPU coding throughput, Muse Glimmer 1.5 prioritizes offline multimodal local work, Mistral 5 Flash targets datacenter/VPC frontier breadth, and INTELLECT-4 is built for long-horizon recursive execution inside its own harness.
-| Model | Architecture & Footprint | Context / Modality | License | Harness & Ecosystem Fit |
-|---|---|---|---|---|
-| Nemotron-Labs Cascade-3 | ~31.6B MoE (~3B active; hybrid Mamba-MoE) | 1M (text/code focus) | OpenMDW 1.1 | Drop-in for vLLM/SGLang, Claude Code, OpenHands, OpenCode, mini-swe-agent |
-| Muse Glimmer 1.5 | 30B dense | 1M; text, image, video | Apache 2.0 | Local/offline first (muse-inference, llama.cpp, ExecuTorch, DFlash-2) |
-| Mistral 5 Flash | ~422B MoE (~24.1B active) | 1M; text & image | Mistral Ecosystem Open-Weight (preview) | Self-hosted VPC/datacenter serving; broad multimodal & agentic coding |
-| INTELLECT-4 | 284B MoE (13B active) | 1M; text only | MIT | Co-trained for Prime Agent (persistent Python kernel); custom renderer |
-How They Differ in Real Coding Workflows
- * Cascade-3 — Best for high-volume, single-GPU repo loops: Its ~3B active parameter routing (6 of 128 experts + shared expert, Mamba-MoE hybrid) makes it unusually cheap per token to self-host for PR triage, test fixing, and terminal loops. It ships with ready reasoning and tool-call parsers for standard harnesses. Trade-off: NVIDIA's OpenMDW 1.1 license is less standard than MIT/Apache, and it trails denser/larger peers on some deep-SWE suites (e.g., 55.4 on DeepSWE v1.1 vs. Qwen4's 61.8 in third-party coverage).
- * Muse Glimmer 1.5 — Best for local multimodal coding & UI verification: Because it is dense and natively multimodal (images and video), it fits workflows where an agent inspects screenshots, renders, or UI regressions offline on a 32GB–64GB MacBook Pro or RTX 5090. Meta also emphasizes shorter reasoning traces and fewer tool calls. Trade-off: dense 30B memory pressure grows with long context (Meta notes 4-bit KV-cache compression and setup friction until upstream engines catch up).
- * Mistral 5 Flash — Best for heavy self-hosted / VPC engineering teams: At 422B total / 24.1B active, it sits in the "datacenter workhorse" tier rather than a laptop tier. Mistral highlights strong third-party agentic coding win rates (Surge AI vs. Kimi K3.1 and DeepSeek-Flash-4.1-1214), visual/shader iteration, and cyber-defense/refusal posture. Trade-off: preview status and multi-GPU infrastructure requirements.
- * INTELLECT-4 — Best for autonomous, multi-hour Python-driven runs (with a catch): Trained natively as a recursive language model (RLM), it treats Python in a persistent kernel as its primary interface, delegates to sub-agents, and compacts context across runs (with a shared 10M-token budget in training). It leads its published tables on broad agentic suites like APEX-Agents 1.1 (64.3%), and its MIT license plus no Jinja chat template (reducing one tool-output injection vector) appeal to infra teams. Trade-off: harness coupling and mixed pure-SWE numbers—Prime Intellect's own tests show an 8.6-point swing across harnesses on a Terminal-Bench subset (71.6% in Prime Agent vs. 66.7% in Claude Code and 63.0% in Pi), and its DeepSWE 1.1 score (58.0) lags specialized coding rivals.
-Practical Selection Rule
- * Standard IDE/CLI agents on tight hardware: Start with Cascade-3 (if you want low active compute and fast vLLM/SGLang loops) or Muse Glimmer 1.5 (if you need offline vision/UI inspection and Apache 2.0).
- * Shared VPC/cluster with visual + code breadth: Evaluate Mistral 5 Flash (preview) against your internal repo evals.
- * Sandboxed, long-running research/migration scripts: Test INTELLECT-4 as a pair with Prime Agent—not as a drop-in swap inside Claude Code—and sandbox execution carefully.
-Caveat: Most headline figures this week are vendor-reported and often measured under different harnesses or reasoning budgets (e.g., xhigh or max), so treat them as routing signals rather than apples-to-apples rankings.
+# OpenCode Go Model Budget Router
+
+I just checked the live OpenCode Go console lineup. A few notable shifts are now baked into the package below:
+
+* **High-value reasoning upgrades:** `Kimi K3.1 Pro` and `Step 5` are now **$60** monthly cap tiers on Go alongside `GLM-5.3` (**$200**), giving you strong escalation/refactor options without touching `$15` caps.
+* **Watch out for "Fast" variants:** The newly added `GLM-5.3 Fast`, `Kimi K3.1 Pro Fast`, and `DeepSeek V4.1 Flash 1214 Fast` all sit at a **$20** cap—meaning they burn your monthly percentage 3×–10× faster per dollar than their standard counterparts.
+* **Free & Contributor pool:** Current unlimited-monthly fallbacks (subject to daily request limits) are `SubQ Savant 1.4 Free`, `Beam Contributor`, and `Iceman Contributor Free`. Because Contributor models explicitly carry training/retention terms (e.g., `Iceman Contributor Free` uses prompts/completions to improve the model), the router now blocks **both `free` and `contributor`** models whenever a repo fails the public-GitHub + OSS-license check.
+
+---
+
+### Directory Layout
+
+```text
+~/.config/opencode/
+├── opencode.jsonc
+├── model-preferences.json                      # your ranked list (only file you edit on drift)
+├── go-budget.json                              # auto-generated by fetch script
+├── cache/
+│   └── gh-repo-visibility.json                 # auto-generated 24h gh CLI cache
+├── tools/
+│   └── budget-router.ts                        # dynamic router + fail-closed OSS policy
+└── skills/
+    └── model-budget-router/
+        ├── SKILL.md                            # routing rules, drift alerts & 3-line summary
+        └── scripts/
+            └── fetch-go-budget.sh              # curl + jq fetcher with fallbacks
+```
+
+---
+
+### 1. Usage & Lineup Fetch Script
+
+Save to `~/.config/opencode/skills/model-budget-router/scripts/fetch-go-budget.sh` and `chmod +x` it.
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+command -v curl >/dev/null 2>&1 || { echo "Error: curl is required" >&2; exit 1; }
+command -v jq   >/dev/null 2>&1 || { echo "Error: jq is required" >&2; exit 1; }
+
+OUT_FILE="${OPENCODE_BUDGET_FILE:-$HOME/.config/opencode/go-budget.json}"
+CSV_FILE="${OPENCODE_USAGE_CSV:-$HOME/.config/opencode/usage-30d.csv}"
+BILLING_DAY="${OPENCODE_BILLING_DAY:-1}"
+
+API_KEY="${OPENCODE_API_KEY:-}"
+GO_KEY="${OPENCODE_GO_API_KEY:-$API_KEY}"
+CONSOLE_KEY="${OPENCODE_CONSOLE_KEY:-$API_KEY}"
+
+MANUAL_5H=""
+MANUAL_WEEKLY=""
+MANUAL_MONTHLY=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --5h)          MANUAL_5H="$2"; shift 2 ;;
+    --weekly)      MANUAL_WEEKLY="$2"; shift 2 ;;
+    --monthly)     MANUAL_MONTHLY="$2"; shift 2 ;;
+    --billing-day) BILLING_DAY="$2"; shift 2 ;;
+    *) echo "Unknown arg: $1" >&2; exit 1 ;;
+  esac
+done
+
+mkdir -p "$(dirname "$OUT_FILE")"
+
+# 1. Calculate billing cycle elapsed %
+TODAY_DAY=$(date +%-d)
+DAYS_IN_MONTH=$(date -d "$(date +%Y-%m-01) +1 month -1 day" +%-d 2>/dev/null || echo 30)
+if (( TODAY_DAY >= BILLING_DAY )); then
+  ELAPSED_DAYS=$(( TODAY_DAY - BILLING_DAY + 1 ))
+else
+  ELAPSED_DAYS=$(( DAYS_IN_MONTH - BILLING_DAY + TODAY_DAY + 1 ))
+fi
+CYCLE_ELAPSED_PCT=$(awk -v e="$ELAPSED_DAYS" -v d="$DAYS_IN_MONTH" 'BEGIN { printf "%.1f", (e / d) * 100 }')
+
+# 2. Fetch live Go model lineup
+MODELS_JSON="[]"
+if [[ -n "$API_KEY" ]]; then
+  RAW_MODELS=$(curl -fsS "https://opencode.ai/inference/go/v1/models" \
+    -H "Authorization: Bearer $API_KEY" 2>/dev/null || true)
+  if [[ -n "$RAW_MODELS" ]] && jq -e . >/dev/null 2>&1 <<<"$RAW_MODELS"; then
+    MODELS_JSON=$(jq '(.data // .models // .) | if type == "array" then . else [] end' <<<"$RAW_MODELS")
+  fi
+fi
+
+# 3. Probe Go quota endpoint (graceful fallback)
+QUOTA_SOURCE="manual_or_cached"
+QUOTA_5H="null"
+QUOTA_WEEKLY="null"
+QUOTA_MONTHLY="null"
+RAW_QUOTA_JSON="null"
+
+if [[ -n "$GO_KEY" ]]; then
+  RAW_QUOTA=$(curl -fsS "https://opencode.ai/zen/go/v1/usage" \
+    -H "Authorization: Bearer $GO_KEY" 2>/dev/null || true)
+  if [[ -n "$RAW_QUOTA" ]] && jq -e . >/dev/null 2>&1 <<<"$RAW_QUOTA"; then
+    RAW_QUOTA_JSON="$RAW_QUOTA"
+    QUOTA_SOURCE="zen_go_usage_endpoint"
+    QUOTA_5H=$(jq -r '.five_hour.used_pct // .window_5h_pct // .fiveHour.percent // empty' <<<"$RAW_QUOTA" || true)
+    QUOTA_WEEKLY=$(jq -r '.weekly.used_pct // .weekly_pct // .week.percent // empty' <<<"$RAW_QUOTA" || true)
+    QUOTA_MONTHLY=$(jq -r '.monthly.used_pct // .monthly_pct // .month.percent // empty' <<<"$RAW_QUOTA" || true)
+    [[ -z "$QUOTA_5H" ]] && QUOTA_5H="null"
+    [[ -z "$QUOTA_WEEKLY" ]] && QUOTA_WEEKLY="null"
+    [[ -z "$QUOTA_MONTHLY" ]] && QUOTA_MONTHLY="null"
+  fi
+fi
+
+# 4. Fetch 30-day usage CSV (Console API)
+CSV_FETCHED="false"
+if [[ -n "$CONSOLE_KEY" ]]; then
+  if curl -fsS "https://opencode.ai/console/api/v2/usage/export?range=30d" \
+    -H "Authorization: Bearer $CONSOLE_KEY" \
+    -o "$CSV_FILE" 2>/dev/null; then
+    CSV_FETCHED="true"
+  fi
+fi
+
+# 5. Preserve cached percentages if live fetch returned null, then apply CLI overrides
+PREV_5H="null"; PREV_WEEKLY="null"; PREV_MONTHLY="null"
+if [[ -f "$OUT_FILE" ]]; then
+  PREV_5H=$(jq -r '.quota_used_pct.five_hour // "null"' "$OUT_FILE")
+  PREV_WEEKLY=$(jq -r '.quota_used_pct.weekly // "null"' "$OUT_FILE")
+  PREV_MONTHLY=$(jq -r '.quota_used_pct.monthly // "null"' "$OUT_FILE")
+fi
+
+[[ "$QUOTA_5H" == "null" ]] && QUOTA_5H="$PREV_5H"
+[[ "$QUOTA_WEEKLY" == "null" ]] && QUOTA_WEEKLY="$PREV_WEEKLY"
+[[ "$QUOTA_MONTHLY" == "null" ]] && QUOTA_MONTHLY="$PREV_MONTHLY"
+
+if [[ -n "$MANUAL_5H" ]];      then QUOTA_5H="$MANUAL_5H";           QUOTA_SOURCE="manual_override"; fi
+if [[ -n "$MANUAL_WEEKLY" ]];  then QUOTA_WEEKLY="$MANUAL_WEEKLY";   QUOTA_SOURCE="manual_override"; fi
+if [[ -n "$MANUAL_MONTHLY" ]]; then QUOTA_MONTHLY="$MANUAL_MONTHLY"; QUOTA_SOURCE="manual_override"; fi
+
+# 6. Write normalized snapshot
+jq -n \
+  --arg updated_at "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+  --arg quota_source "$QUOTA_SOURCE" \
+  --argjson cycle_elapsed_pct "$CYCLE_ELAPSED_PCT" \
+  --argjson billing_day "$BILLING_DAY" \
+  --argjson q5h "$QUOTA_5H" \
+  --argjson qweek "$QUOTA_WEEKLY" \
+  --argjson qmonth "$QUOTA_MONTHLY" \
+  --argjson csv_fetched "$CSV_FETCHED" \
+  --arg csv_path "$CSV_FILE" \
+  --argjson models "$MODELS_JSON" \
+  --argjson raw_quota "$RAW_QUOTA_JSON" \
+  '{
+    updated_at: $updated_at,
+    quota_source: $quota_source,
+    billing_day: $billing_day,
+    cycle_elapsed_pct: $cycle_elapsed_pct,
+    quota_used_pct: {
+      five_hour: $q5h,
+      weekly: $qweek,
+      monthly: $qmonth
+    },
+    usage_csv: {
+      fetched: $csv_fetched,
+      path: $csv_path
+    },
+    models: $models,
+    raw_quota: $raw_quota
+  }' > "$OUT_FILE"
+
+echo "Updated $OUT_FILE (source: $QUOTA_SOURCE, cycle elapsed: ${CYCLE_ELAPSED_PCT}%)"
+```
+
+---
+
+### 2. Ranked Preferences & Drift Baseline
+
+Save to `~/.config/opencode/model-preferences.json`. Pre-populated with the live December 2026 Go lineup so you only get drift alerts when *new* models arrive.
+
+```json
+{
+  "roles": {
+    "explore": [
+      "subq-savant-1.4-free",
+      "hy4-flash",
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
+      "mimo-v2.6-flash"
+    ],
+    "routine": [
+      "subq-savant-1.4-free",
+      "deepseek-v4.1-flash",
+      "glm-5.3-flash",
+      "hy4-flash",
+      "longcat-2.5"
+    ],
+    "refactor": [
+      "kimi-k3.1-pro",
+      "step-5",
+      "qwen3.7-plus",
+      "minimax-m3",
+      "hy4",
+      "glm-5.3-flash"
+    ],
+    "hard_debug": [
+      "glm-5.3",
+      "kimi-k3.1-pro",
+      "step-5",
+      "glm-5.4",
+      "qwen4-max",
+      "deepseek-v4-pro"
+    ]
+  },
+  "denylist": [
+    "glm-5.3-fast",
+    "kimi-k3.1-pro-fast",
+    "deepseek-v4.1-flash-fast"
+  ],
+  "known_models": [
+    "glm-5.3",
+    "glm-5.3-flash",
+    "glm-5.3-fast",
+    "glm-5.4",
+    "deepseek-v4.1-flash",
+    "deepseek-v4.1-flash-fast",
+    "deepseek-v4-pro",
+    "hy4-flash",
+    "hy4",
+    "kimi-k3.1-pro",
+    "kimi-k3.1-pro-fast",
+    "kimi-k3",
+    "step-5",
+    "qwen3.7-plus",
+    "qwen3.8-flash",
+    "qwen3.8-max",
+    "qwen4-max",
+    "minimax-m3",
+    "minimax-m3.1-flash",
+    "minimax-m4",
+    "mimo-v2.6-flash",
+    "mimo-v2.6-pro",
+    "longcat-2.5",
+    "muse-ember-1.1",
+    "claude-haiku-5-5",
+    "gpt-5.6-luna",
+    "gpt-6-luna",
+    "gemini-4-argon",
+    "grok-4.7",
+    "subq-savant-1.4-free",
+    "beam-contributor",
+    "iceman-contributor-free"
+  ]
+}
+```
+
+*(Notice the `$20`-cap `"Fast"` variants are in `denylist` by default so they don't accidentally eat your monthly percentage. Remove them if you ever want burst speed.)*
+
+---
+
+### 3. Dynamic Router Tool (Full Merged File)
+
+Save to `~/.config/opencode/tools/budget-router.ts`. Includes live catalog filtering, drift detection, 24h `gh` visibility cache, `.opencode/budget-policy.json` override, and fail-closed `free`/`contributor` blocking.
+
+```typescript
+import { tool } from "@opencode-ai/plugin"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join, resolve } from "node:path"
+
+interface LiveModel {
+  id: string
+  name?: string
+  monthly_cap?: number
+  cap?: number
+  limit?: number
+  free?: boolean
+}
+
+interface BudgetSnapshot {
+  updated_at: string
+  quota_source: string
+  cycle_elapsed_pct: number
+  quota_used_pct: {
+    five_hour: number | null
+    weekly: number | null
+    monthly: number | null
+  }
+  models: LiveModel[]
+}
+
+interface ModelPreferences {
+  roles: Record<"explore" | "routine" | "refactor" | "hard_debug", string[]>
+  denylist?: string[]
+  known_models?: string[]
+}
+
+interface RepoPolicy {
+  repo_root: string | null
+  remote_url: string | null
+  is_public_github: boolean
+  has_oss_license: boolean
+  license_hints: string[]
+  oss_free_eligible: boolean
+  override_used: boolean
+  visibility_source: "override" | "cache" | "gh_cli" | "none"
+  reason: string
+}
+
+interface RepoBudgetPolicyOverride {
+  allow_free?: boolean
+}
+
+interface GhVisibilityCacheEntry {
+  is_private: boolean
+  checked_at: string
+}
+
+type GhVisibilityCache = Record<string, GhVisibilityCacheEntry>
+
+const CONFIG_DIR = join(homedir(), ".config", "opencode")
+const BUDGET_PATH = join(CONFIG_DIR, "go-budget.json")
+const PREFS_PATH = join(CONFIG_DIR, "model-preferences.json")
+const GH_CACHE_PATH = join(CONFIG_DIR, "cache", "gh-repo-visibility.json")
+const FETCH_SCRIPT = join(CONFIG_DIR, "skills", "model-budget-router", "scripts", "fetch-go-budget.sh")
+const GH_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+
+function getCap(m: LiveModel): number | null {
+  return m.monthly_cap ?? m.cap ?? m.limit ?? null
+}
+
+function isFreeOrContributor(m: LiveModel): boolean {
+  return Boolean(m.free) || /\b(free|contributor)\b/i.test(m.id)
+}
+
+function isCheapByName(id: string): boolean {
+  return /flash|mini|lite|haiku|free|fast/i.test(id)
+}
+
+function isStale(isoDate: string, maxHours = 6): boolean {
+  const ageMs = Date.now() - new Date(isoDate).getTime()
+  return Number.isNaN(ageMs) || ageMs > maxHours * 3600 * 1000
+}
+
+function readRepoOverride(repoRoot: string): RepoBudgetPolicyOverride | null {
+  const overridePath = join(repoRoot, ".opencode", "budget-policy.json")
+  if (!existsSync(overridePath)) return null
+  try {
+    const parsed = JSON.parse(readFileSync(overridePath, "utf-8"))
+    if (parsed && typeof parsed === "object") return parsed as RepoBudgetPolicyOverride
+  } catch {
+    // Malformed override should not crash routing
+  }
+  return null
+}
+
+function readGhVisibilityCache(slug: string): boolean | null {
+  if (!existsSync(GH_CACHE_PATH)) return null
+  try {
+    const cache = JSON.parse(readFileSync(GH_CACHE_PATH, "utf-8")) as GhVisibilityCache
+    const entry = cache[slug.toLowerCase()]
+    if (!entry || typeof entry.is_private !== "boolean" || !entry.checked_at) return null
+    const ageMs = Date.now() - new Date(entry.checked_at).getTime()
+    if (Number.isNaN(ageMs) || ageMs < 0 || ageMs >= GH_CACHE_TTL_MS) return null
+    return entry.is_private
+  } catch {
+    return null
+  }
+}
+
+function writeGhVisibilityCache(slug: string, isPrivate: boolean): void {
+  try {
+    mkdirSync(join(CONFIG_DIR, "cache"), { recursive: true })
+    let cache: GhVisibilityCache = {}
+    if (existsSync(GH_CACHE_PATH)) {
+      try {
+        cache = JSON.parse(readFileSync(GH_CACHE_PATH, "utf-8")) as GhVisibilityCache
+      } catch {
+        cache = {}
+      }
+    }
+    cache[slug.toLowerCase()] = { is_private: isPrivate, checked_at: new Date().toISOString() }
+    writeFileSync(GH_CACHE_PATH, JSON.stringify(cache, null, 2), "utf-8")
+  } catch {
+    // Non-fatal cache write failure
+  }
+}
+
+function detectRepoPolicy(cwd = process.cwd()): RepoPolicy {
+  const deny = (reason: string, extra: Partial<RepoPolicy> = {}): RepoPolicy => ({
+    repo_root: null,
+    remote_url: null,
+    is_public_github: false,
+    has_oss_license: false,
+    license_hints: [],
+    oss_free_eligible: false,
+    override_used: false,
+    visibility_source: "none",
+    reason,
+    ...extra,
+  })
+
+  let repoRoot = ""
+  try {
+    repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    })
+      .toString()
+      .trim()
+  } catch {
+    return deny("not_a_git_repo")
+  }
+
+  let remoteUrl: string | null = null
+  try {
+    remoteUrl = execFileSync("git", ["remote", "get-url", "origin"], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    })
+      .toString()
+      .trim()
+  } catch {
+    remoteUrl = null
+  }
+
+  const override = readRepoOverride(repoRoot)
+  if (override && typeof override.allow_free === "boolean") {
+    return {
+      repo_root: repoRoot,
+      remote_url: remoteUrl,
+      is_public_github: false,
+      has_oss_license: false,
+      license_hints: [],
+      oss_free_eligible: override.allow_free,
+      override_used: true,
+      visibility_source: "override",
+      reason: override.allow_free
+        ? "repo_policy_override_allow_free"
+        : "repo_policy_override_deny_free",
+    }
+  }
+
+  if (!remoteUrl) {
+    return deny("no_origin_remote", { repo_root: repoRoot })
+  }
+
+  const ghMatch = remoteUrl.match(/github\.com[:/]([^/]+\/[^/.]+?)(?:\.git)?$/i)
+  if (!ghMatch) {
+    return deny("remote_not_github", { repo_root: repoRoot, remote_url: remoteUrl })
+  }
+
+  const slug = ghMatch[1]
+  const cachedIsPrivate = readGhVisibilityCache(slug)
+  let isPublicGithub = false
+  let visibilitySource: RepoPolicy["visibility_source"] = "gh_cli"
+
+  if (cachedIsPrivate !== null) {
+    isPublicGithub = !cachedIsPrivate
+    visibilitySource = "cache"
+  } else {
+    try {
+      const out = execFileSync(
+        "gh",
+        ["repo", "view", slug, "--json", "isPrivate", "--jq", ".isPrivate"],
+        {
+          cwd: repoRoot,
+          stdio: ["ignore", "pipe", "ignore"],
+          timeout: 5000,
+        },
+      )
+        .toString()
+        .trim()
+
+      if (out !== "true" && out !== "false") {
+        return deny("gh_visibility_unverified_fail_closed", {
+          repo_root: repoRoot,
+          remote_url: remoteUrl,
+        })
+      }
+
+      const isPrivate = out === "true"
+      writeGhVisibilityCache(slug, isPrivate)
+      isPublicGithub = !isPrivate
+      visibilitySource = "gh_cli"
+    } catch {
+      return deny("gh_visibility_unverified_fail_closed", {
+        repo_root: repoRoot,
+        remote_url: remoteUrl,
+      })
+    }
+  }
+
+  if (!isPublicGithub) {
+    return deny("github_repo_private_or_unknown", {
+      repo_root: repoRoot,
+      remote_url: remoteUrl,
+      visibility_source: visibilitySource,
+    })
+  }
+
+  const files = readdirSync(repoRoot)
+  const licenseFiles = files.filter((f) => /^(license|copying|unlicense)(\..*)?$/i.test(f))
+  const licenseHints: string[] = []
+
+  for (const lf of licenseFiles.slice(0, 3)) {
+    try {
+      const head = readFileSync(resolve(repoRoot, lf), "utf-8").slice(0, 2000)
+      if (
+        /mit license|apache license|gnu (general|lesser|affero) public license|bsd \d-clause|mozilla public license|isc license|unlicense|creative commons zero/i.test(
+          head,
+        )
+      ) {
+        licenseHints.push(lf)
+      }
+    } catch {
+      // ignore unreadable license file
+    }
+  }
+
+  if (licenseHints.length === 0) {
+    return deny("no_recognized_oss_license", {
+      repo_root: repoRoot,
+      remote_url: remoteUrl,
+      is_public_github: true,
+      visibility_source: visibilitySource,
+    })
+  }
+
+  return {
+    repo_root: repoRoot,
+    remote_url: remoteUrl,
+    is_public_github: true,
+    has_oss_license: true,
+    license_hints: licenseHints,
+    oss_free_eligible: true,
+    override_used: false,
+    visibility_source: visibilitySource,
+    reason: "public_github_with_oss_license",
+  }
+}
+
+export default tool({
+  description:
+    "Dynamically pick the best-value live OpenCode Go model based on quota posture, model caps, repo OSS privacy policy, and user preferences.",
+  args: {
+    task_type: tool.schema
+      .enum(["explore", "routine", "refactor", "hard_debug"])
+      .describe("Type of work to route"),
+    refresh: tool.schema.boolean().optional().describe("Force a fresh curl fetch"),
+  },
+  async execute(args) {
+    let snapshot: BudgetSnapshot | null = existsSync(BUDGET_PATH)
+      ? JSON.parse(readFileSync(BUDGET_PATH, "utf-8"))
+      : null
+
+    if ((args.refresh || !snapshot || isStale(snapshot.updated_at)) && existsSync(FETCH_SCRIPT)) {
+      try {
+        execFileSync("bash", [FETCH_SCRIPT], { stdio: "pipe", timeout: 15_000 })
+        snapshot = JSON.parse(readFileSync(BUDGET_PATH, "utf-8"))
+      } catch {
+        // Fall through to cached snapshot if offline
+      }
+    }
+
+    if (!snapshot) {
+      return JSON.stringify({ status: "no_snapshot", action: `Run ${FETCH_SCRIPT}` }, null, 2)
+    }
+
+    const prefs: ModelPreferences = existsSync(PREFS_PATH)
+      ? JSON.parse(readFileSync(PREFS_PATH, "utf-8"))
+      : { roles: { explore: [], routine: [], refactor: [], hard_debug: [] }, known_models: [] }
+
+    const repoPolicy = detectRepoPolicy()
+
+    const q5h = snapshot.quota_used_pct.five_hour ?? 0
+    const qWeek = snapshot.quota_used_pct.weekly ?? 0
+    const qMonth = snapshot.quota_used_pct.monthly ?? 0
+    const elapsed = snapshot.cycle_elapsed_pct ?? 50
+    const paceDelta = Number((qMonth - elapsed).toFixed(1))
+
+    let posture: "HEALTHY" | "TIGHT" | "CRITICAL" = "HEALTHY"
+    if (qMonth >= 85 || qWeek >= 85 || q5h >= 80) posture = "CRITICAL"
+    else if (paceDelta > 10 || qMonth >= 70 || qWeek >= 65) posture = "TIGHT"
+
+    const deny = (prefs.denylist ?? []).map((s) => s.toLowerCase())
+    const liveModels = (snapshot.models ?? []).filter(
+      (m) => m.id && !deny.some((d) => m.id.toLowerCase().includes(d)),
+    )
+
+    // Filter by privacy policy (fail closed on free/contributor) + cap discipline
+    const minCap = posture === "HEALTHY" ? 0 : 60
+    const eligible = liveModels.filter((m) => {
+      const freeLike = isFreeOrContributor(m)
+      if (freeLike) return repoPolicy.oss_free_eligible
+      const cap = getCap(m)
+      if (cap !== null) return cap >= minCap
+      return posture === "HEALTHY" || args.task_type === "hard_debug" || isCheapByName(m.id)
+    })
+
+    // Prefer free models on OSS repos for explore/routine (and refactor when tight)
+    const preferFree =
+      repoPolicy.oss_free_eligible &&
+      (args.task_type === "explore" ||
+        args.task_type === "routine" ||
+        (args.task_type === "refactor" && posture !== "HEALTHY"))
+
+    const preferredOrder = prefs.roles[args.task_type] ?? []
+    const ranked = [...eligible].sort((a, b) => {
+      if (preferFree) {
+        const freeDiff = Number(isFreeOrContributor(b)) - Number(isFreeOrContributor(a))
+        if (freeDiff !== 0) return freeDiff
+      }
+
+      const idxA = preferredOrder.findIndex((p) => a.id.toLowerCase().includes(p.toLowerCase()))
+      const idxB = preferredOrder.findIndex((p) => b.id.toLowerCase().includes(p.toLowerCase()))
+      if (idxA !== -1 || idxB !== -1) {
+        if (idxA === -1) return 1
+        if (idxB === -1) return -1
+        return idxA - idxB
+      }
+
+      if (args.task_type === "explore" || args.task_type === "routine") {
+        const cheapDiff = Number(isCheapByName(b.id)) - Number(isCheapByName(a.id))
+        if (cheapDiff !== 0) return cheapDiff
+      }
+      return (getCap(b) ?? 0) - (getCap(a) ?? 0)
+    })
+
+    const known = new Set((prefs.known_models ?? []).map((k) => k.toLowerCase()))
+    const newModels = liveModels
+      .map((m) => m.id)
+      .filter((id) => known.size > 0 && !known.has(id.toLowerCase()))
+
+    const agentMap = {
+      explore: "@explore",
+      routine: "@build",
+      refactor: "@build",
+      hard_debug: "@escalate",
+    }
+
+    return JSON.stringify(
+      {
+        updated_at: snapshot.updated_at,
+        quota_source: snapshot.quota_source,
+        posture,
+        pace_delta_pct: paceDelta,
+        quota_used_pct: snapshot.quota_used_pct,
+        cycle_elapsed_pct: elapsed,
+        repo_policy: repoPolicy,
+        recommendation: {
+          agent: agentMap[args.task_type],
+          top_picks: ranked.slice(0, 3).map((m) => ({
+            id: m.id,
+            cap: isFreeOrContributor(m) ? "free" : (getCap(m) ?? "unknown"),
+          })),
+          min_cap_enforced: minCap,
+        },
+        lineup_drift: {
+          new_models_detected: newModels,
+          action:
+            newModels.length > 0
+              ? "New models appeared in Go — review and update model-preferences.json"
+              : "none",
+        },
+      },
+      null,
+      2,
+    )
+  },
+})
+```
+
+---
+
+### 4. OpenCode Skill (`SKILL.md`)
+
+Save to `~/.config/opencode/skills/model-budget-router/SKILL.md`.
+
+```markdown
+---
+name: Model Budget Router
+description: Check OpenCode Go quota, burn pace, repo OSS free-model eligibility, and live model caps to pick the best-value model or agent before starting a session, large refactor, or hard debugging pass
+---
+
+## Workflow
+
+1. **Check budget posture and repo policy first.**
+   - Call the `budget-router` tool with `task_type` set to `explore`, `routine`, `refactor`, or `hard_debug`.
+   - If the tool reports `no_snapshot` or stale manual data, ask the user for their current 5h / weekly / monthly percentages or run `bash scripts/fetch-go-budget.sh` from this skill's directory.
+
+2. **Enforce cap-denominator and privacy guardrails.**
+   - OpenCode Go percentage burn scales by `request_api_cost / model_monthly_cap`.
+   - When posture is `TIGHT` or `CRITICAL`, **never** recommend `$15`, `$20` ("Fast"), or `$30` cap models. Stay on `$60`, `$100`, or `$200` cap tiers.
+   - Respect `repo_policy.oss_free_eligible` strictly: only prefer `free` or `contributor` models when `true` (fail closed on unverified visibility or missing OSS license unless explicitly overridden via `.opencode/budget-policy.json`).
+
+3. **Apply context hygiene before escalating.**
+   - Never escalate a raw, bloated conversation to `@escalate`.
+   - Before handing off a `hard_debug` task, distill the context into:
+     - Exact error / failing assertion
+     - Minimal file paths + line numbers
+     - What has already been ruled out
+
+4. **Surface lineup drift when detected.**
+   - If `lineup_drift.new_models_detected` is non-empty, note the new model IDs briefly so they can be reviewed and added to `model-preferences.json`.
+
+5. **Report concisely.**
+   - Output a 3-line summary before starting work:
+     - **Posture:** `HEALTHY` / `TIGHT` / `CRITICAL` (Monthly % vs. Cycle Elapsed %)
+     - **Route:** Suggested agent + model
+     - **Guardrail:** Cap/context warning + `repo_policy` (`override_used=<bool>`, `visibility_source=<override|cache|gh_cli|none>`)
+```
+
+---
+
+### 5. Agent Config & Optional Per-Repo Override
+
+Merge into `~/.config/opencode/opencode.jsonc` (verify exact `opencode/<id>` strings against `go-budget.json` after your first fetch):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agent": {
+    "explore": {
+      "mode": "subagent",
+      "model": "opencode/glm-5.3-flash"
+    },
+    "build": {
+      "mode": "primary",
+      "model": "opencode/deepseek-v4.1-flash"
+    },
+    "escalate": {
+      "mode": "all",
+      "model": "opencode/glm-5.3"
+    }
+  }
+}
+```
+
+Optional per-repo override at `<repo>/.opencode/budget-policy.json`:
+
+```json
+{ "allow_free": false }
+```
+
+---
+
+### First-Run Commands
+
+```bash
+chmod +x ~/.config/opencode/skills/model-budget-router/scripts/fetch-go-budget.sh
+export OPENCODE_API_KEY="oc_sk_your_key_here"
+export OPENCODE_BILLING_DAY=1
+
+# Run initial fetch (and seed percentages if /zen/go/v1/usage isn't enabled on your key)
+~/.config/opencode/skills/model-budget-router/scripts/fetch-go-budget.sh --5h 15 --weekly 40 --monthly 90
+
+# Verify the exact live model IDs returned by OpenCode Go
+jq -r '.models[].id' ~/.config/opencode/go-budget.json
+```
