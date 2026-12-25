@@ -387,11 +387,22 @@ export default Plugin.define({
           const qWeek = snapshot.quota_used_pct.weekly ?? 0
           const qMonth = snapshot.quota_used_pct.monthly ?? 0
           const elapsed = snapshot.cycle_elapsed_pct ?? 50
-          const paceDelta = Number((qMonth - elapsed).toFixed(1))
 
-          let posture: "HEALTHY" | "TIGHT" | "CRITICAL" = "HEALTHY"
-          if (qMonth >= 85 || qWeek >= 85 || q5h >= 80) posture = "CRITICAL"
-          else if (paceDelta > 10 || qMonth >= 70 || qWeek >= 65) posture = "TIGHT"
+          // Fail closed on missing quota data: the monthly meter drives
+          // posture and pace, so without it we must not route as if the
+          // month were fresh. UNKNOWN enforces the $60 cap floor and tells
+          // the caller to get real numbers.
+          const quotaKnown = snapshot.quota_used_pct.monthly != null
+          let paceDelta: number | null = null
+          let posture: "HEALTHY" | "TIGHT" | "CRITICAL" | "UNKNOWN"
+          if (!quotaKnown) {
+            posture = "UNKNOWN"
+          } else {
+            paceDelta = Number((qMonth - elapsed).toFixed(1))
+            if (qMonth >= 85 || qWeek >= 85 || q5h >= 80) posture = "CRITICAL"
+            else if (paceDelta > 10 || qMonth >= 70 || qWeek >= 65) posture = "TIGHT"
+            else posture = "HEALTHY"
+          }
 
           const deny = (prefs.denylist ?? []).map((s) => s.toLowerCase())
           const liveModels = (snapshot.models ?? [])
@@ -456,6 +467,17 @@ export default Plugin.define({
                 quota_source: snapshot.quota_source,
                 posture,
                 pace_delta_pct: paceDelta,
+                quota_known: {
+                  five_hour: snapshot.quota_used_pct.five_hour != null,
+                  weekly: snapshot.quota_used_pct.weekly != null,
+                  monthly: quotaKnown,
+                },
+                ...(posture === "UNKNOWN"
+                  ? {
+                      action:
+                        "Quota unknown — do NOT assume HEALTHY. Get the 5h/weekly/monthly percentages from the Console (Go subscription page) and run fetch-go-budget.sh with --5h/--weekly/--monthly, or verify the key can read https://opencode.ai/inference/go/v1/usage. Until then only $60+ cap tiers and OSS-eligible free models are recommended.",
+                    }
+                  : {}),
                 quota_used_pct: snapshot.quota_used_pct,
                 cycle_elapsed_pct: elapsed,
                 repo_policy: repoPolicy,

@@ -42,10 +42,15 @@ MANUAL_MONTHLY=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --5h)          MANUAL_5H="$2"; shift 2 ;;
-    --weekly)      MANUAL_WEEKLY="$2"; shift 2 ;;
-    --monthly)     MANUAL_MONTHLY="$2"; shift 2 ;;
-    --billing-day) BILLING_DAY="$2"; shift 2 ;;
+    --5h|--weekly|--monthly|--billing-day)
+      [[ $# -ge 2 ]] || { echo "Error: $1 requires a value (a plain number)" >&2; exit 1; }
+      case "$1" in
+        --5h)          MANUAL_5H="$2" ;;
+        --weekly)      MANUAL_WEEKLY="$2" ;;
+        --monthly)     MANUAL_MONTHLY="$2" ;;
+        --billing-day) BILLING_DAY="$2" ;;
+      esac
+      shift 2 ;;
     *) echo "Unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -74,18 +79,33 @@ else
 fi
 CYCLE_ELAPSED_PCT=$(awk -v e="$ELAPSED_DAYS" -v d="$DAYS_IN_MONTH" 'BEGIN { printf "%.1f", (e / d) * 100 }')
 
-# 2. Fetch live Go model lineup
+# 2. Fetch live Go model lineup (preserve the previous lineup on failure)
 MODELS_JSON="[]"
+MODELS_SOURCE="no_key"
+PREV_MODELS="[]"
+if [[ -f "$OUT_FILE" ]]; then
+  PREV_MODELS=$(jq -c 'if (.models | type) == "array" then .models else [] end' "$OUT_FILE" 2>/dev/null || echo "[]")
+fi
 if [[ -n "$API_KEY" ]]; then
   RAW_MODELS=$(curl -fsS "https://opencode.ai/inference/go/v1/models" \
     -H "Authorization: Bearer $API_KEY" 2>/dev/null || true)
-  if [[ -n "$RAW_MODELS" ]] && jq -e . >/dev/null 2>&1 <<<"$RAW_MODELS"; then
-    MODELS_JSON=$(jq '(.data // .models // .) | if type == "array" then . else [] end' <<<"$RAW_MODELS")
+  if [[ -n "$RAW_MODELS" ]] && jq -e '(.data // .models // .) | type == "array"' >/dev/null 2>&1 <<<"$RAW_MODELS"; then
+    MODELS_JSON=$(jq '(.data // .models // .)' <<<"$RAW_MODELS")
+    MODELS_SOURCE="live"
+  else
+    MODELS_JSON="$PREV_MODELS"
+    if [[ "$PREV_MODELS" != "[]" ]]; then
+      MODELS_SOURCE="preserved_after_failure"
+      echo "Warning: Go lineup fetch failed (key may lack Models > Read) — keeping the previously fetched lineup" >&2
+    else
+      MODELS_SOURCE="fetch_failed"
+      echo "Warning: Go lineup fetch failed (key may lack Models > Read) — models list stays empty" >&2
+    fi
   fi
 fi
 
 # 3. Fetch live Go quota (documented endpoint; meters are rolling/weekly/monthly)
-QUOTA_SOURCE="manual_or_cached"
+QUOTA_SOURCE="no_key"
 QUOTA_5H="null"
 QUOTA_WEEKLY="null"
 QUOTA_MONTHLY="null"
@@ -103,6 +123,9 @@ if [[ -n "$GO_KEY" ]]; then
     [[ -z "$QUOTA_5H" ]] && QUOTA_5H="null"
     [[ -z "$QUOTA_WEEKLY" ]] && QUOTA_WEEKLY="null"
     [[ -z "$QUOTA_MONTHLY" ]] && QUOTA_MONTHLY="null"
+  else
+    QUOTA_SOURCE="quota_fetch_failed"
+    echo "Warning: quota endpoint fetch failed (the key may not read /inference/go/v1/usage — use the Go subscriber's personal key or a service-account key). Seed real percentages with --5h/--weekly/--monthly; routing stays fail-closed (posture UNKNOWN) until then." >&2
   fi
 fi
 
@@ -136,6 +159,7 @@ if [[ -n "$MANUAL_MONTHLY" ]]; then QUOTA_MONTHLY="$MANUAL_MONTHLY"; QUOTA_SOURC
 jq -n \
   --arg updated_at "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
   --arg quota_source "$QUOTA_SOURCE" \
+  --arg models_source "$MODELS_SOURCE" \
   --argjson cycle_elapsed_pct "$CYCLE_ELAPSED_PCT" \
   --argjson billing_day "$BILLING_DAY" \
   --argjson q5h "$QUOTA_5H" \
@@ -148,6 +172,7 @@ jq -n \
   '{
     updated_at: $updated_at,
     quota_source: $quota_source,
+    models_source: $models_source,
     billing_day: $billing_day,
     cycle_elapsed_pct: $cycle_elapsed_pct,
     quota_used_pct: {
@@ -163,4 +188,4 @@ jq -n \
     raw_quota: $raw_quota
   }' > "$OUT_FILE"
 
-echo "Updated $OUT_FILE (source: $QUOTA_SOURCE, cycle elapsed: ${CYCLE_ELAPSED_PCT}%)"
+echo "Updated $OUT_FILE (quota: $QUOTA_SOURCE, models: $MODELS_SOURCE, cycle elapsed: ${CYCLE_ELAPSED_PCT}%)"

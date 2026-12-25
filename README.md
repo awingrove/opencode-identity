@@ -42,7 +42,8 @@ The `budget-router` tool (registered by the plugin) combines four inputs:
 
 1. **Quota posture** from `go-budget.json`: `HEALTHY` / `TIGHT` / `CRITICAL`
    from your 5h / weekly / monthly percentages and burn pace vs. the billing
-   cycle elapsed.
+   cycle elapsed — or `UNKNOWN` (fail-closed, $60 cap floor) when quota data
+   is missing.
 2. **Cap discipline**: Go percentage burn is `request_api_cost /
    model_monthly_cap`, so low-cap tiers ($15, $20 "Fast" variants, $30) burn
    your month 3×–10× faster per dollar. When posture is TIGHT or CRITICAL the
@@ -70,6 +71,8 @@ corrected (each is commented in the relevant file too):
 | Caps read from `monthly_cap`/`cap`/`limit` on the model | Caps read from the documented `go.monthly_usage` field (per-plan object or number), plus `go.training` as an extra contributor signal | Matches the actual Go model-list response shape |
 | GNU `date -d` in the fetch script | Portable POSIX date arithmetic | The spec's version fails on macOS |
 | *(—)* | Chat models only (`type: "chat"`), `escalate` agent gets a description | The Go list includes non-chat models; V2 has no built-in `escalate` agent, and descriptions drive subagent selection |
+| Missing quota treated as 0 → would route as HEALTHY | `posture: "UNKNOWN"` — fail-closed $60 cap floor plus an `action` telling the agent how to get real numbers | A fresh all-null snapshot must not look like a fresh month (found by an agent-only install test) |
+| Silent fetch failures (`\|\| true`) | Fetch script warns on keyed-fetch failure and preserves the last good lineup | A flaky or unscoped key must degrade loudly, and never erase good data |
 
 ## Using this repo as an agent
 

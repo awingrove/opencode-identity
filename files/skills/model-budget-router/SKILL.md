@@ -7,7 +7,8 @@ description: Check OpenCode Go quota, burn pace, repo OSS free-model eligibility
 
 1. **Check budget posture and repo policy first.**
    - Call the `budget-router` tool with `task_type` set to `explore`, `routine`, `refactor`, or `hard_debug`.
-   - If the tool reports `no_snapshot` or stale manual data, ask the user for their current 5h / weekly / monthly percentages or run `bash scripts/fetch-go-budget.sh` from this skill's directory.
+   - The tool reports `status: no_snapshot` when the budget file is missing, and `posture: "UNKNOWN"` when quota percentages are not known (fetch failed or never seeded). In either case, get real numbers before routing: run `bash scripts/fetch-go-budget.sh` from this skill's directory, or ask the user for their current 5h / weekly / monthly percentages from the Console's Go subscription page and pass them with `--5h/--weekly/--monthly`. Never seed zeros.
+   - Never treat `UNKNOWN` as `HEALTHY`. Under `UNKNOWN` the tool already enforces the $60 cap floor, but you should still tell the user their quota data is missing and show them the `action` field.
 
 2. **Enforce cap-denominator and privacy guardrails.**
    - OpenCode Go percentage burn scales by `request_api_cost / model_monthly_cap`.

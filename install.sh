@@ -21,6 +21,7 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "Error: $1 is required" >&2; 
 need cp
 need mkdir
 need chmod
+need sed
 
 echo "Installing Model Budget Router into $DEST"
 
@@ -72,9 +73,16 @@ Done. From here on everything is LOCAL — no repo needed. Next steps:
   1. export OPENCODE_API_KEY="oc_sk_..."     # personal or service-account key
      export OPENCODE_BILLING_DAY=1           # day your Go cycle resets
 
-  2. First fetch (seed percentages if the usage endpoint isn't enabled on
-     your key — numbers are percentages, e.g. 5h / weekly / monthly):
-       "$DEST/skills/model-budget-router/scripts/fetch-go-budget.sh" --5h 0 --weekly 0 --monthly 0
+  2. First fetch — run it plain and read the output:
+       "$DEST/skills/model-budget-router/scripts/fetch-go-budget.sh"
+
+     If it warns that the quota fetch failed, take your REAL percentages
+     from the Console (Go subscription page) and seed those — never zeros:
+       "$DEST/skills/model-budget-router/scripts/fetch-go-budget.sh" --5h <pct> --weekly <pct> --monthly <pct>
+
+     Until real numbers exist the router reports posture UNKNOWN and only
+     recommends $60+ cap tiers (and OSS-eligible free models) — it will not
+     pretend your month is fresh.
 
   3. Verify the live model IDs and each model's cap:
        jq -r '.models[] | [.id, (.go.monthly_usage | tostring)] | @tsv' "$DEST/go-budget.json"

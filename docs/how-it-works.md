@@ -33,6 +33,7 @@ Computed from the snapshot each call:
 
 | Posture | Trigger |
 |---|---|
+| `UNKNOWN` | monthly percentage missing (fetch failed or never seeded) — fail-closed |
 | `HEALTHY` | none of the below |
 | `TIGHT` | monthly ≥ 70%, or weekly ≥ 65%, or burn pace more than 10 points ahead of the billing cycle elapsed |
 | `CRITICAL` | monthly ≥ 85%, or weekly ≥ 85%, or 5h ≥ 80% |
@@ -41,6 +42,14 @@ Computed from the snapshot each call:
 run out before reset. When posture isn't HEALTHY the router enforces a
 **$60 cap floor** (`min_cap_enforced` in its output): only $60/$100/$200
 tiers and free-eligible models are recommended.
+
+`UNKNOWN` is the fail-closed posture for missing data: if the monthly meter
+isn't known, the router refuses to assume the month is fresh. It enforces
+the same $60 cap floor as TIGHT/CRITICAL, reports `quota_known` flags, and
+emits an `action` field telling the agent exactly how to get real numbers.
+Zeros are never an acceptable substitute for unknowns — the fetch script
+warns on failure and the router keeps reporting `UNKNOWN` until real
+percentages arrive.
 
 ## Routing
 
@@ -107,4 +116,7 @@ budget-router tool  +  model-preferences.json  +  repo policy (git/gh/licenses)
 
 The tool auto-runs the fetch when the snapshot is older than 6 hours or
 `refresh: true` is passed, and silently falls back to the cached snapshot
-when offline.
+when offline. The fetch script itself is fail-loud and fail-safe: it prints a
+warning whenever a keyed fetch fails (bad or unscoped key), and it preserves
+the previously fetched lineup on lineup-fetch failure — a flaky key degrades
+routing loudly, never silently, and never erases good data.

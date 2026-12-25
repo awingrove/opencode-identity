@@ -13,10 +13,16 @@ step 5 you never need this repo again.
 - **An OpenCode API key** — a personal key or service-account key from the
   Console. It needs **Models › Read** for the lineup fetch; for the 30-day
   usage CSV it additionally needs **Usage › Read** (owner/admin personal key
-  or service-account key).
-- **Tools:** `curl`, `jq`, `git`. Optional but recommended: the `gh` CLI,
-  authenticated (`gh auth login`) — the router uses it to check repo
-  visibility and fails closed (no free models) without it.
+  or service-account key). The live quota fetch
+  (`/inference/go/v1/usage`) works with the **Go subscriber's personal key**
+  or a service-account key — some other keys can't read it. If you're not
+  sure, run the first fetch and read the warnings it prints; you can always
+  seed percentages manually.
+- **Tools:** `curl`, `jq`, `git`. **Effectively required: the `gh` CLI,
+  authenticated (`gh auth login`)** — the router uses it to verify repo
+  visibility, and without it the entire free/contributor model class is
+  blocked (fail closed) in every repo. Install it unless you never want
+  free models.
 
 ## 2. Install
 
@@ -50,19 +56,27 @@ export OPENCODE_BILLING_DAY=1        # day of month your Go cycle resets
 ```
 
 This writes `~/.config/opencode/go-budget.json`: billing-cycle pace, quota
-percentages, and the live model lineup.
+percentages, and the live model lineup. Read the output — the script now
+**warns loudly** when a fetch fails (bad or unscoped key) instead of failing
+silently, and it **keeps the previously fetched lineup** when the lineup
+fetch fails, so a flaky key never erases a good snapshot.
 
-**If the quota fetch came back empty** (some keys can't read the usage
-endpoint), seed the numbers from the Console's Go subscription page — plain
-percentages:
+**If the quota fetch failed** (the script warns, and `quota_source` is
+`quota_fetch_failed`), take the numbers from the Console's Go subscription
+page — plain percentages — and seed them:
 
 ```bash
-fetch-go-budget.sh --5h 15 --weekly 40 --monthly 90
+fetch-go-budget.sh --5h 10 --weekly 35 --monthly 55
 ```
 
-The router falls back to these cached percentages, marks the snapshot
-`quota_source: manual_override`, and refreshes from the live endpoint on
-later runs when it can.
+These example values land in `HEALTHY` posture. **Never seed zeros**: an
+unknown quota routes as `posture: UNKNOWN` (fail-closed — only $60+ cap
+tiers and OSS-eligible free models, plus a clear `action` telling the agent
+to get real numbers), while fake zeros would falsely signal a fresh month.
+
+The router falls back to cached percentages between runs, marks the snapshot
+`quota_source: manual_override` when you seed manually, and returns to the
+live endpoint on later runs when it can.
 
 ## 4. Verify
 
@@ -87,6 +101,21 @@ The skill calls the `budget-router` tool and reports the 3-line summary
 should report free/contributor models as blocked — that's the fail-closed
 policy working.
 
+**No TUI available, or no public OSS repo at hand?** The minimum meaningful
+verification without a TUI: confirm the snapshot fields above, confirm the
+`budget-router` tool is registered (`opencode` starts without plugin errors,
+and `/reload` after config edits), and — in any local git repo — reason
+through what the tool will report: with `gh` unauthenticated it must block
+free/contributor models (`gh_visibility_unverified_fail_closed`), and with
+quota numbers missing it must report `posture: UNKNOWN`. If you want the
+positive path (free models allowed), any public GitHub repo of yours with a
+recognized OSS license at its root will do.
+
+**On the skill's name:** the frontmatter `name: Model Budget Router` is only
+a display label — OpenCode derives the skill ID from the directory, so
+`@model-budget-router` (the directory name) is always the right way to
+invoke it.
+
 ## 5. Updating model choices (local only)
 
 After install, **nothing here requires this repo**. All updates are local:
@@ -107,14 +136,28 @@ output). React by editing `model-preferences.json` — not by pulling a repo.
 
 - **`no_snapshot` from the tool** — run the fetch script once
   (`~/.config/opencode/skills/model-budget-router/scripts/fetch-go-budget.sh`).
+- **`posture: UNKNOWN`** — quota percentages are missing (fetch failed or
+  never seeded). This is fail-closed by design: only $60+ cap tiers and
+  OSS-eligible free models are recommended until you seed real numbers from
+  the Console. The tool's `action` field says what to do.
 - **Tool not found** — confirm the `plugins` entry in your opencode config
   points at `~/.config/opencode/plugins/budget-router` (a `file://` URL with
   your absolute home path), then `/reload` in the TUI.
+- **Moved to a new machine or home directory?** the `plugins` URL is an
+  absolute `file://` path — re-run this repo's `install.sh` on the new
+  machine, or update the URL in your `opencode.jsonc` to the new location.
+- **Auto-refresh inside OpenCode doesn't fetch live data** — the tool's
+  auto-refresh runs in the OpenCode background service, whose environment is
+  not your shell's. Either make the service see `OPENCODE_API_KEY`
+  (see OpenCode's service docs), or run the fetch script yourself / from
+  cron; the tool happily uses the cached snapshot.
 - **Free models always blocked** — expected outside public OSS repos, or when
   `gh` isn't installed/authenticated (visibility can't be verified → fail
   closed). Override per repo with `.opencode/budget-policy.json`.
 - **Models list empty in the snapshot** — the fetch needs `OPENCODE_API_KEY`
-  with Models › Read; without a key it stays `[]`.
+  with Models › Read; a key without that scope produces the same empty list
+  (the script prints a warning). The previous lineup is kept on failure, so
+  an empty list on a first run means the fetch never succeeded.
 - **CSV fetch fails quietly** — the key needs Usage › Read; it's optional and
   doesn't affect routing.
 
