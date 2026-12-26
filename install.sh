@@ -81,7 +81,7 @@ Done. From here on everything is LOCAL — no repo needed. Next steps:
        "$DEST/skills/model-budget-router/scripts/fetch-go-budget.sh" --5h <pct> --weekly <pct> --monthly <pct>
 
      Until real numbers exist the router reports posture UNKNOWN and only
-     recommends $60+ cap tiers (and OSS-eligible free models) — it will not
+     recommends \$60+ cap tiers (and OSS-eligible free models) — it will not
      pretend your month is fresh.
 
   3. Verify the live model IDs and each model's cap:
