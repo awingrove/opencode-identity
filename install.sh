@@ -48,15 +48,28 @@ fi
 
 # 4. OpenCode config (yours after install — never overwritten, only created)
 PLUGIN_URL="file://$DEST/plugins/budget-router"
-if [[ ! -f "$DEST/opencode.jsonc" && ! -f "$DEST/opencode.json" ]]; then
+CONFIG_JSON="$DEST/opencode.json"
+CONFIG_JSONC="$DEST/opencode.jsonc"
+if [[ ! -f "$CONFIG_JSONC" && ! -f "$CONFIG_JSON" ]]; then
   sed "s|__PLUGIN_URL__|$PLUGIN_URL|g" \
-    "$HERE/files/opencode.jsonc.template" > "$DEST/opencode.jsonc"
-  echo "Wrote $DEST/opencode.jsonc"
+    "$HERE/files/opencode.jsonc.template" > "$CONFIG_JSONC"
+  echo "Wrote $CONFIG_JSONC"
 else
+  if [[ -f "$CONFIG_JSONC" && ! -f "$CONFIG_JSON" ]]; then
+    echo "Existing OpenCode config: $CONFIG_JSONC"
+    echo "Merge the snippet below into $CONFIG_JSONC — keep the keys you already have, don't duplicate any:"
+  elif [[ -f "$CONFIG_JSON" && ! -f "$CONFIG_JSONC" ]]; then
+    echo "Existing OpenCode config: $CONFIG_JSON"
+    echo "Merge the snippet below into $CONFIG_JSON — keep the keys you already have, don't duplicate any:"
+  else
+    echo "You have BOTH config files:"
+    echo "  $CONFIG_JSON"
+    echo "  $CONFIG_JSONC"
+    echo "OpenCode merges both, so put the snippet in exactly ONE of them —"
+    echo "your main settings file ($CONFIG_JSON) is the natural place."
+    echo "Never put the same keys in both files."
+  fi
   cat <<EOF
-
-Existing opencode config found — leave it in place and merge this snippet into
-it yourself (it registers the plugin and sets per-role Go model defaults):
 
 EOF
   sed "s|__PLUGIN_URL__|$PLUGIN_URL|g" "$HERE/files/opencode.jsonc.template"

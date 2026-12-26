@@ -40,9 +40,14 @@ What it does:
   exist**. Once seeded it is yours; the installer never touches it again
   without `--force`.
 - Writes `~/.config/opencode/opencode.jsonc` — **only if you have no global
-  config yet**. If you do, it prints the snippet to merge in yourself:
-  the `plugins` registration and the `agents` block assigning Go models to
-  the `explore`, `build`, and `escalate` agents.
+  config yet**. If a config already exists, it **names the exact file to edit**:
+  - only `opencode.jsonc` exists → merge into `opencode.jsonc`
+  - only `opencode.json` exists → merge into `opencode.json`
+  - **both exist** → OpenCode merges both, so put the snippet in exactly
+    **one** of them (your main settings file), never the same keys in both
+  In every case the snippet is the same: the `plugins` registration and the
+  `agents` block assigning Go models to the `explore`, `build`, and
+  `escalate` agents. Keep your existing keys, don't duplicate any.
 
 Config changes apply live — no OpenCode restart needed.
 
