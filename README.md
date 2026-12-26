@@ -73,6 +73,7 @@ corrected (each is commented in the relevant file too):
 | *(—)* | Chat models only (`type: "chat"`), `escalate` agent gets a description | The Go list includes non-chat models; V2 has no built-in `escalate` agent, and descriptions drive subagent selection |
 | Missing quota treated as 0 → would route as HEALTHY | `posture: "UNKNOWN"` — fail-closed $60 cap floor plus an `action` telling the agent how to get real numbers | A fresh all-null snapshot must not look like a fresh month (found by an agent-only install test) |
 | Silent fetch failures (`\|\| true`) | Fetch script warns on keyed-fetch failure and preserves the last good lineup | A flaky or unscoped key must degrade loudly, and never erase good data |
+| Spec's lineup claims (`Step 5` at $60, `SubQ Savant 1.4 Free`, `grok-4.7` in catalog) | Seed verified against the live lineup (2026-12-26): Step 5 is a $15-cap model, Savant 1.4/1.5 are paid $30-cap, no free Savant exists, and `grok-4.7` is absent. The real free pool is the contributor models, gated by the OSS policy | The first live fetch corrected the seed's assumptions; ghost entries were replaced (`iceman-contributor-free`) and the verified lineup became the `known_models` baseline |
 
 ## Using this repo as an agent
 

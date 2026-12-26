@@ -23,9 +23,14 @@ A model's monthly cap is what your plan covers if you used only that model
 
 Higher cap tiers are not "more expensive": they're *cheaper per unit of
 allowance*, because Go negotiated better bulk rates on them. Strength still
-matters — the `hard_debug` role prefers the big-cap reasoning models
-(`glm-5.3` at $200, `kimi-k3.1-pro` and `step-5` at $60) precisely because
-their caps make heavy reasoning affordable.
+matters — the `hard_debug` role prefers `glm-5.3` (the only $200-cap model on
+Go) and the $60/$100-cap tier (`kimi-k3.1-pro`, `hy4-flash`,
+`deepseek-v4.1-flash`, …) precisely because their caps make heavy reasoning
+affordable. Note: several models that *read* like premium tiers are $15-cap
+(`step-5`, `glm-5.4`, `qwen4-max`, `deepseek-v4-pro`) — fine when HEALTHY,
+filtered out automatically when TIGHT/CRITICAL. The seed's `known_models` and
+role lists are verified against the live `/inference/go/v1/models` lineup as
+of 2026-12-26.
 
 ## Posture
 

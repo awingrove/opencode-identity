@@ -1,14 +1,14 @@
 {
   "roles": {
     "explore": [
-      "subq-savant-1.4-free",
+      "iceman-contributor-free",
       "hy4-flash",
       "deepseek-v4.1-flash",
       "glm-5.3-flash",
       "mimo-v2.6-flash"
     ],
     "routine": [
-      "subq-savant-1.4-free",
+      "iceman-contributor-free",
       "deepseek-v4.1-flash",
       "glm-5.3-flash",
       "hy4-flash",
@@ -65,8 +65,9 @@
     "gpt-5.6-luna",
     "gpt-6-luna",
     "gemini-4-argon",
-    "grok-4.7",
-    "subq-savant-1.4-free",
+    "kimi-k3.2-flash",
+    "subq-savant-1.4",
+    "subq-savant-1.5",
     "beam-contributor",
     "iceman-contributor-free"
   ]
