@@ -48,6 +48,11 @@ What it does:
   In every case the snippet is the same: the `plugins` registration and the
   `agents` block assigning Go models to the `explore`, `build`, and
   `escalate` agents. Keep your existing keys, don't duplicate any.
+- **Spelling matters:** the current keys are `plugins` and `agents` (plural).
+  Older configs may carry the deprecated V1 spellings `plugin`, `agent`,
+  `permission`, or `provider` (singular) — the V2 schema still accepts them
+  but you must not add new entries to the deprecated keys. An empty
+  `plugin: []` can be left in place or deleted.
 
 Config changes apply live — no OpenCode restart needed.
 
