@@ -23,6 +23,12 @@ step 5 you never need this repo again.
   visibility, and without it the entire free/contributor model class is
   blocked (fail closed) in every repo. Install it unless you never want
   free models.
+- **For agent identity:** a dedicated machine GitHub account and a classic
+  PAT (`repo` + `workflow` scopes) saved to
+  `~/.config/opencode/gh-agent-token` (mode `600`). This is a human-only
+  browser step — see [agent-identity.md](agent-identity.md). If the token
+  file doesn't exist yet, install still works: the identity plugin fails
+  closed (401s) until you add it.
 
 ## 2. Install
 
@@ -35,19 +41,30 @@ What it does:
 
 - Copies the skill to `~/.config/opencode/skills/model-budget-router/` and
   makes the fetch script executable.
-- Copies the plugin to `~/.config/opencode/plugins/budget-router/`.
+- Copies both plugins to `~/.config/opencode/plugins/` — `budget-router`
+  (the model picker) and `agent-identity` (machine GitHub identity for every
+  agent shell; substitutes your machine-account name/email, override with
+  `AGENT_GIT_NAME`/`AGENT_GIT_EMAIL` env vars).
+- Warns if `~/.config/opencode/gh-agent-token` is missing or empty — the
+  identity plugin then fails closed (401) until you add the PAT.
 - Seeds `~/.config/opencode/model-preferences.json` — **only if it doesn't
   exist**. Once seeded it is yours; the installer never touches it again
   without `--force`.
+- Seeds `~/.config/opencode/identity-policy.json` — **only if it doesn't
+  exist**. This is the human-owned allowlist of repos where agent shells
+  may use your identity instead of the machine account
+  ([agent-identity.md](agent-identity.md#per-repo-human-identity-allowlist)).
 - Writes `~/.config/opencode/opencode.jsonc` — **only if you have no global
   config yet**. If a config already exists, it **names the exact file to edit**:
   - only `opencode.jsonc` exists → merge into `opencode.jsonc`
   - only `opencode.json` exists → merge into `opencode.json`
   - **both exist** → OpenCode merges both, so put the snippet in exactly
     **one** of them (your main settings file), never the same keys in both
-  In every case the snippet is the same: the `plugins` registration and the
-  `agents` block assigning Go models to the `explore`, `build`, and
-  `escalate` agents. Keep your existing keys, don't duplicate any.
+  In every case the snippet is the same: the `plugins` registration (both
+  plugins), the `permissions` backstop (deny `gh auth token|login|refresh`,
+  `git credential *`, `secret-tool` in agent shells), and the `agents` block
+  assigning Go models to the `explore`, `build`, and `escalate` agents. Keep
+  your existing keys, don't duplicate any.
 - **Spelling matters:** the current keys are `plugins` and `agents` (plural).
   Older configs may carry the deprecated V1 spellings `plugin`, `agent`,
   `permission`, or `provider` (singular) — the V2 schema still accepts them
