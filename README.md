@@ -112,7 +112,8 @@ If you are an agent setting this up for a user:
    identity half: the machine account and PAT must already exist — the PAT
    is a human-only step, ask for it, never generate one yourself.
 2. Run `./install.sh` once. If it prints a merge snippet, merge it into the
-   existing config — do not overwrite the user's `opencode.jsonc`.
+   existing config (either `opencode.json` or `opencode.jsonc`) — do not
+   overwrite the user's config file.
 3. Do the first fetch and verify model IDs as the installer prints. If the
    quota endpoint is not enabled on the key, ask the user for their current
    percentages and pass them as `--5h/--weekly/--monthly`.
@@ -128,6 +129,7 @@ install.sh                            One-time installer (identity + router)
 files/
   opencode.jsonc.template             Config written once, then user-owned
   model-preferences.json              Seed preferences, then user-owned
+  identity-policy.json                Seed allowlist (empty), then human-owned
   budget-policy.template.json         Per-repo override template
   plugins/agent-identity/index.ts     V2 plugin: machine GitHub identity per shell
   plugins/budget-router/index.ts      V2 plugin registering the budget-router tool

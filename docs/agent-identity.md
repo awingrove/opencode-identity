@@ -83,8 +83,11 @@ For each repository agents will work in:
 No plugin copy is needed per repository: the plugin is installed globally
 under `~/.config/opencode/plugins/`, so every session in every directory
 gets identity injection. (Repos that predate this — VitaTrack,
-stack-orrery, factory-kit — carry their own project-level copy; both load,
-both inject the same values, so they can be retired at leisure.)
+stack-orrery, factory-kit — carry their own project-level copy; both load
+and inject the same values, which is harmless. **Retire those copies
+before relying on the allowlist for them** — the old copies predate the
+allowlist and inject the machine seam unconditionally, so they would
+override your `identity-policy.json` entry.)
 
 ## Per-repo human identity (allowlist)
 
@@ -132,18 +135,21 @@ GH_TOKEN="$(cat ~/.config/opencode/gh-agent-token)" gh api user --jq .login
 ```
 
 - Must print the machine account login.
-- From an **agent shell in a new OpenCode session** (a running session
-  doesn't see a newly added plugin): `echo $GH_TOKEN` prints the token and
-  `gh api user` resolves the machine account — no explicit `GH_TOKEN=`
-  prefix, proving the plugin injected it.
+- From an **agent shell in a new OpenCode session**: `echo $GH_TOKEN`
+  prints the token and `gh api user` resolves the machine account — no
+  explicit `GH_TOKEN=` prefix, proving the plugin injected it. (Observed
+  2026-12-28: a *running* session picked up the newly installed plugin
+  through live config reload, so don't count on an old session staying
+  uninjected.)
 - `gh auth token` in an agent shell must be **permission-rejected** before
   `gh` runs (the harness backstop), not print a token.
 - Pushing a feature branch and opening a PR succeeds; merging to `main`,
   approving a PR, force-pushing, or deleting a branch returns `4xx` from
   GitHub.
-- From a **new** session, `echo $GH_TOKEN` prints the token. Plugins in
-  `~/.config/opencode/plugins/` load at startup: a running session does not
-  see a newly added plugin, only new sessions do.
+- With the cwd (or its repo) listed in `identity-policy.json`, the same
+  checks show the **ambient** environment instead: no `GH_TOKEN`, no
+  `GH_CONFIG_DIR`, unset git identity, and `gh api user` resolving the
+  human account via the keyring — the override working live.
 
 ## Rotation
 
@@ -164,9 +170,11 @@ to stderr at shell creation, and `echo $GH_TOKEN` prints
 `__AGENT_TOKEN_FILE_MISSING_...` instead of a token. **The fix is restoring
 `~/.config/opencode/gh-agent-token`, not issuing new credentials.**
 
-An `gh api user` resolving the *human* account from an agent shell means
-the plugin didn't load (old session — start a new one) or the config lost
-its `plugins` entry for `agent-identity`.
+A `gh api user` resolving the *human* account in a **non-allowlisted**
+directory means the plugin didn't load (try a fresh session or a config
+reload) or the config lost its `plugins` entry for `agent-identity`. (In
+an allowlisted directory the human account is the correct, expected
+result.)
 
 ## Why the plugin file is `.js` in older repos (`DL-007`)
 

@@ -11,7 +11,8 @@
 #   AGENT_GIT_NAME=yourmachine  AGENT_GIT_EMAIL=yourmachine@users.noreply.github.com
 #
 # Safe to re-run: it refreshes skill/plugin code but NEVER overwrites
-# model-preferences.json or an existing opencode.json(c) without --force.
+# model-preferences.json (unless --force), identity-policy.json, or an
+# existing opencode.json(c) — the config is only created, never rewritten.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

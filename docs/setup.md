@@ -71,7 +71,10 @@ What it does:
   but you must not add new entries to the deprecated keys. An empty
   `plugin: []` can be left in place or deleted.
 
-Config changes apply live — no OpenCode restart needed.
+Config changes apply live — no OpenCode restart needed. Observed in
+practice: a *newly added* plugin file is picked up by running sessions too
+when the config reloads (a fresh session is the reliable fallback); see
+the verification section in [agent-identity.md](agent-identity.md).
 
 ## 3. First fetch
 
@@ -152,7 +155,7 @@ After install, **nothing here requires this repo**. All updates are local:
 | Your ranking of models per task type | `~/.config/opencode/model-preferences.json` (`roles`) |
 | A model you never want routed (e.g. a "Fast" variant) | same file (`denylist`) |
 | Silencing drift alerts for models you've already reviewed | same file (`known_models`) |
-| Which model an agent uses by default | `agents` block in `~/.config/opencode/opencode.jsonc` |
+| Which model an agent uses by default | `agents` block in your opencode config (`opencode.json` or `opencode.jsonc`) |
 | Free/contributor eligibility for one repo | `<repo>/.opencode/budget-policy.json` — copy `files/budget-policy.template.json` there and set `allow_free` |
 | Fresh quota/lineup numbers | run the fetch script (or pass `refresh: true` to the tool) |
 
@@ -172,7 +175,7 @@ output). React by editing `model-preferences.json` — not by pulling a repo.
   your absolute home path), then `/reload` in the TUI.
 - **Moved to a new machine or home directory?** the `plugins` URL is an
   absolute `file://` path — re-run this repo's `install.sh` on the new
-  machine, or update the URL in your `opencode.jsonc` to the new location.
+  machine, or update the URL in your opencode config to the new location.
 - **Auto-refresh inside OpenCode doesn't fetch live data** — the tool's
   auto-refresh runs in the OpenCode background service, whose environment is
   not your shell's. Either make the service see `OPENCODE_API_KEY`
