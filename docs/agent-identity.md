@@ -36,8 +36,8 @@ failure-signature sections.
    — the keyring's remaining read paths are blocked at the harness, not
    merely discouraged. (V2 rules are `{action, resource, effect}`,
    last-match-wins; the V1 `permission`/`bash` spelling is deprecated.)
-5. **Server-side enforcement:** GitHub repository rulesets (with bypass
-   granted to the human account only) mechanically reject agent attempts to
+5. **Server-side enforcement:** GitHub repository rulesets (no bypass
+   granted to anyone) mechanically reject agent attempts to
    push to `main`, approve PRs, merge PRs without independent human
    approval, force-push, or delete branches.
 6. **Per-repo human identity (allowlist):** repos listed in
@@ -70,7 +70,9 @@ For each repository agents will work in:
 2. Invite the machine account as a **write collaborator** on the repo and
    accept the invitation from the machine account.
 3. Configure repository **Rulesets** (Settings → Rules → Rulesets,
-   Enforcement: **Active**, Bypass list: **human account only**):
+   Enforcement: **Active**, bypass list: **empty** — nobody, including the
+   human, bypasses a ruleset; in an emergency the repository admin switches
+   the ruleset off in Settings and back on afterwards):
    - **`human-gates-main`** (target `main`): require PR before merging,
      require ≥ 1 approval, dismiss stale approvals on push, require approval
      from someone other than the last pusher, block force pushes, block
@@ -79,6 +81,14 @@ For each repository agents will work in:
      deletions, block force pushes.
    - **`build-must-pass`** (target `main`): require status check `build` to
      pass (strict / up-to-date before merge).
+   - Apps adopting the cockpit (factory-kit's `COCKPIT.md`) first allow the
+     `pull_request_target` trigger: in Settings, under Actions, open
+     Policies and create an enforced policy whose event rule allows that
+     event for the cockpit workflow file only — public repositories block
+     the event by default, and until it is allowed the cockpit workflow
+     fails at startup on every run. The cockpit then adds its `cockpit`
+     check to the required checks of `build-must-pass` once calibration is
+     done.
 
 No plugin copy is needed per repository: the plugin is installed globally
 under `~/.config/opencode/plugins/`, so every session in every directory

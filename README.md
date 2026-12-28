@@ -58,8 +58,9 @@ backstop denies `gh auth token|login|refresh`, `git credential *`, and
 `secret-tool` in agent shells. Repos listed in the human-owned
 `~/.config/opencode/identity-policy.json` skip injection entirely and run
 with your ambient identity instead (repo content can never add itself —
-the file lives outside any repo). GitHub-side enforcement (rulesets only a
-human can bypass) is configured per repository. Full runbook, including the
+the file lives outside any repo). GitHub-side enforcement (rulesets nobody bypasses — in an emergency the
+admin switches one off temporarily) is configured per repository. Full
+runbook, including the
 per-repo GitHub setup checklist: [docs/agent-identity.md](docs/agent-identity.md).
 
 ## How it routes
